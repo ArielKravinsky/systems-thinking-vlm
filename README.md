@@ -12,9 +12,10 @@ For repeated Qwen runs in Google Colab with model files and results persisted in
 
 ## Simple GUI
 
-The GUI accepts an image and a candidate answer, and returns the VLM answer plus
-the SAC VECTOR BOTH score. When the image name starts with `1_1` or `1`, the
-question is loaded from `questions/1.txt` in the selected dataset.
+The GUI accepts an image, the question (including the concept), and a candidate answer,
+and returns the VLM answer plus the SAC VECTOR BOTH score. When the image name starts
+with `1_1` or `1`, the question is loaded automatically from `questions/1.txt` in the
+selected dataset.
 
 ```powershell
 python gui_app.py --dataset-root "C:\path\to\dataset" --share

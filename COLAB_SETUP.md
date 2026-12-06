@@ -223,6 +223,7 @@ get_ipython().system(
 The GUI has exactly:
 
 - Input: image
+- Input: question, including the concept
 - Input: candidate answer
 - Output: VLM answer
 - Output: SAC VECTOR BOTH

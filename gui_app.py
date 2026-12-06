@@ -125,9 +125,28 @@ def main():
     en_he_tokenizer, en_he_model = load_translation_model(EN_HE_MODEL, device)
     dataset_roots = find_dataset_roots(args.dataset_root)
 
-    def evaluate(image, candidate_answer):
+    def load_question(image):
+        if image is None:
+            return ""
+
+        image_path = Path(image) if isinstance(image, str) else Path("uploaded.png")
+        if not isinstance(image, str):
+            try:
+                image_path.write_bytes(image.tobytes())
+            except Exception:
+                return ""
+
+        question_number, question_he, question_path = find_dataset_question(
+            dataset_roots,
+            image_path,
+        )
+        return question_he or ""
+
+    def evaluate(image, question_he, candidate_answer):
         if image is None:
             return "Please upload an image.", ""
+        if not isinstance(question_he, str) or not question_he.strip():
+            return "Please enter the question and include the concept.", ""
         if not isinstance(candidate_answer, str) or not candidate_answer.strip():
             return "Please enter the candidate answer.", ""
 
@@ -138,16 +157,7 @@ def main():
             image_path = Path("uploaded.png")
             pil_image = image.convert("RGB")
 
-        question_number, question_he, question_path = find_dataset_question(
-            dataset_roots,
-            image_path,
-        )
-        if not question_he:
-            fallback = (
-                "הסבירו כיצד התמונה משקפת חשיבה מערכתית, "
-                "כולל יחסים, אינטראקציות ודינמיקות החלטה."
-            )
-            question_he = fallback
+        question_he = question_he.strip()
 
         question_en = translate_text(
             question_he,
@@ -186,10 +196,15 @@ def main():
     with gr.Blocks(title="Systems Thinking VLM") as demo:
         gr.Markdown(
             "# Systems Thinking VLM\n"
-            "Upload an image and enter the candidate answer."
+            "Upload an image, enter the question with its concept, and enter the candidate answer."
         )
         with gr.Row():
             image_input = gr.Image(type="filepath", label="Image")
+            question_input = gr.Textbox(
+                label="Question (include the concept)",
+                lines=4,
+                placeholder='Example: Explain why this reflects "successful completion"',
+            )
             candidate_input = gr.Textbox(
                 label="Candidate answer",
                 lines=8,
@@ -198,9 +213,14 @@ def main():
             vlm_output = gr.Textbox(label="VLM answer", lines=10)
             sac_output = gr.Textbox(label="SAC VECTOR BOTH")
 
+        image_input.change(
+            load_question,
+            inputs=[image_input],
+            outputs=[question_input],
+        )
         gr.Button("Run").click(
             evaluate,
-            inputs=[image_input, candidate_input],
+            inputs=[image_input, question_input, candidate_input],
             outputs=[vlm_output, sac_output],
         )
 
