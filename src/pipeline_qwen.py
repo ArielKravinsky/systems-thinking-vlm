@@ -62,7 +62,10 @@ CSV_COLUMNS = [
 def load_vlm(device: str):
     from transformers import Qwen2VLForConditionalGeneration, AutoProcessor
 
-    print(f"Loading VLM: {QWEN_MODEL}  (4-bit quantised) ...")
+    local_model_dir = os.environ.get("QWEN_LOCAL_DIR")
+    model_source = local_model_dir if local_model_dir and Path(local_model_dir).joinpath("config.json").exists() else QWEN_MODEL
+
+    print(f"Loading VLM: {model_source}  (4-bit quantised) ...")
     gc.collect()
     if device == "cuda":
         torch.cuda.empty_cache()
@@ -74,12 +77,12 @@ def load_vlm(device: str):
         bnb_4bit_quant_type="nf4",
     )
     vlm = Qwen2VLForConditionalGeneration.from_pretrained(
-        QWEN_MODEL,
+        model_source,
         quantization_config=bnb_cfg,
         device_map="auto",
         trust_remote_code=True,
     )
-    processor = AutoProcessor.from_pretrained(QWEN_MODEL, trust_remote_code=True)
+    processor = AutoProcessor.from_pretrained(model_source, trust_remote_code=True)
     print("[OK] Qwen2-VL loaded!\n")
     return vlm, processor
 

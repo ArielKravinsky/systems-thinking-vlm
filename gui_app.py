@@ -94,6 +94,7 @@ def main():
         HE_EN_MODEL,
         EN_HE_MODEL,
         EMBED_MODEL,
+        QWEN_MODEL,
         _extract_concept,
         ask_vlm,
         compute_sac_vec_both,
@@ -107,6 +108,16 @@ def main():
     device = "cuda" if torch.cuda.is_available() else "cpu"
     if device != "cuda":
         raise RuntimeError("Qwen2-VL GUI requires a CUDA runtime")
+
+    local_model_dir = os.environ.get("QWEN_LOCAL_DIR")
+    if local_model_dir:
+        local_model_path = Path(local_model_dir)
+        if not local_model_path.joinpath("config.json").exists():
+            from huggingface_hub import snapshot_download
+            snapshot_download(
+                repo_id=QWEN_MODEL,
+                local_dir=str(local_model_path),
+            )
 
     vlm, processor = load_vlm(device)
     embed_model = load_embed(EMBED_MODEL, device)
