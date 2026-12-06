@@ -8,6 +8,8 @@ This project provides a minimal pipeline to:
 
 ## Quick start
 
+For repeated Qwen runs in Google Colab with model files and results persisted in Google Drive, see [COLAB_SETUP.md](COLAB_SETUP.md).
+
 ### 1. Create conda environment
 
 ```bash

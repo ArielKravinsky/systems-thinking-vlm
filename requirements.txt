@@ -1,4 +1,5 @@
 torch>=1.13.0
+torchvision
 transformers>=4.30.0
 sentence-transformers>=2.2.2
 Pillow>=9.0.0
@@ -9,3 +10,5 @@ accelerate>=0.25.0
 tqdm
 hf_xet
 bert-score
+qwen-vl-utils
+bitsandbytes

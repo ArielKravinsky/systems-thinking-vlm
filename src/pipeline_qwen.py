@@ -579,11 +579,102 @@ def process_dataset(dataset_root: Path, embed_name: str, device: str,
     return results
 
 
+def process_images_only(dataset_root: Path, device: str,
+                        output_path: Path, csv_path: Path):
+    """Generate expert responses for images before participant answers exist."""
+    images_dir = dataset_root / "images"
+    questions_dir = dataset_root / "questions"
+    image_extensions = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp"}
+    image_paths = sorted(
+        p for p in images_dir.iterdir()
+        if p.is_file() and p.suffix.lower() in image_extensions
+    ) if images_dir.exists() else []
+
+    if not image_paths:
+        raise SystemExit(f"No images found in {images_dir}")
+
+    print(f"Found {len(image_paths)} images")
+    vlm, processor = load_vlm(device)
+    he_en_tokenizer, he_en_m = load_translation_model(HE_EN_MODEL, device)
+    en_he_tokenizer, en_he_m = load_translation_model(EN_HE_MODEL, device)
+
+    fields = [
+        "stem", "question_num", "answer_num", "image_path", "question_he",
+        "question_en", "concept_text", "full_prompt", "vlm_raw_answer_en",
+        "used_fallback", "fallback_prompt", "vlm_answer_en", "vlm_answer_he",
+        "vlm_model", "he_en_model", "en_he_model", "device", "timestamp",
+    ]
+    results = []
+    csv_file = csv_path.open("w", newline="", encoding="utf-8")
+    writer = csv.DictWriter(csv_file, fieldnames=fields)
+    writer.writeheader()
+
+    try:
+        for image_path in tqdm(image_paths, desc="Generating expert responses", unit="image"):
+            stem = image_path.stem
+            parts = stem.split("_")
+            if len(parts) == 1:
+                question_num = parts[0]
+                answer_num = "1"
+            elif len(parts) == 2:
+                question_num, answer_num = parts
+            else:
+                print(f"[warn] Skipping {image_path.name}: expected question or question_answer stem")
+                continue
+            question_path = questions_dir / f"{question_num}.txt"
+            if not question_path.exists():
+                print(f"[warn] Skipping {image_path.name}: missing {question_path.name}")
+                continue
+
+            question_he = question_path.read_text(encoding="utf-8").strip()
+            if not question_he:
+                print(f"[warn] Skipping {image_path.name}: empty question")
+                continue
+
+            question_en = translate_text(question_he, he_en_tokenizer, he_en_m, device)
+            question_en = re.sub(r"\s+", " ", question_en).strip()
+            concept = _extract_concept(question_en)
+            trace = ask_vlm(
+                vlm, processor, Image.open(image_path).convert("RGB"),
+                question_en, concept, en_he_tokenizer, en_he_m, device,
+            )
+            row = {
+                "stem": stem,
+                "question_num": question_num,
+                "answer_num": answer_num,
+                "image_path": str(image_path),
+                "question_he": question_he,
+                "question_en": question_en,
+                "concept_text": concept,
+                **trace,
+                "vlm_model": QWEN_MODEL,
+                "he_en_model": HE_EN_MODEL,
+                "en_he_model": EN_HE_MODEL,
+                "device": device,
+                "timestamp": datetime.utcnow().isoformat(timespec="seconds"),
+            }
+            results.append(row)
+            writer.writerow(row)
+            csv_file.flush()
+            output_path.write_text(
+                json.dumps({"mode": "images_only", "device": device,
+                            "vlm": QWEN_MODEL, "results": results},
+                           ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+    finally:
+        csv_file.close()
+
+    return results
+
+
 def main():
     parser = argparse.ArgumentParser(description="Qwen2-VL-7B-Instruct pipeline")
     parser.add_argument("--dataset",     default="dataset")
     parser.add_argument("--embed-model", default=EMBED_MODEL)
     parser.add_argument("--output",      default=None)
+    parser.add_argument("--generate-only", action="store_true",
+                        help="generate expert responses from images/questions without participant answers or SAC")
     parser.add_argument("--resume",      default=None,
                         help="Path to a prior results JSON to resume from "
                              "(already-done stems are skipped; VLM cache pre-loaded).")
@@ -601,8 +692,11 @@ def main():
     resume_path = Path(args.resume) if args.resume else None
 
     print(f"Output → {output_path}  |  {csv_path}\n")
-    results = process_dataset(Path(args.dataset), args.embed_model, device,
-                              output_path, csv_path, resume_path=resume_path)
+    if args.generate_only:
+        results = process_images_only(Path(args.dataset), device, output_path, csv_path)
+    else:
+        results = process_dataset(Path(args.dataset), args.embed_model, device,
+                                  output_path, csv_path, resume_path=resume_path)
     print(f"\nDone – {len(results)} samples → {output_path}")
 
 
