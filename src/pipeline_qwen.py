@@ -80,6 +80,8 @@ def load_vlm(device: str):
         model_source,
         quantization_config=bnb_cfg,
         device_map="auto",
+        max_memory={0: "12GB", "cpu": "20GB"},
+        llm_int8_enable_fp32_cpu_offload=True,
         trust_remote_code=True,
     )
     processor = AutoProcessor.from_pretrained(model_source, trust_remote_code=True)
