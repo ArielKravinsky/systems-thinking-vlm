@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import os
 from pathlib import Path
 
@@ -34,6 +35,23 @@ def find_dataset_question(dataset_roots, image_path: Path):
             return question_number, question_path.read_text(
                 encoding="utf-8"
             ).strip(), question_path
+
+    if image_path.exists():
+        uploaded_hash = hashlib.sha256(image_path.read_bytes()).hexdigest()
+        for root in dataset_roots:
+            images_dir = root / "images"
+            if not images_dir.exists():
+                continue
+            for dataset_image in sorted(images_dir.iterdir()):
+                if not dataset_image.is_file():
+                    continue
+                if hashlib.sha256(dataset_image.read_bytes()).hexdigest() == uploaded_hash:
+                    matched_question_number = infer_question_number(dataset_image)
+                    question_path = root / "questions" / f"{matched_question_number}.txt"
+                    if question_path.exists():
+                        return matched_question_number, question_path.read_text(
+                            encoding="utf-8"
+                        ).strip(), question_path
 
     return question_number, None, None
 
