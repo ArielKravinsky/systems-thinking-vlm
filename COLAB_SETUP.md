@@ -208,6 +208,28 @@ After setup, use the persistent runner on Drive for future datasets:
 
 For participant scoring, use `--mode full`.
 
+## Simple GUI
+
+Run the two-input GUI after uploading or selecting the dataset:
+
+```python
+get_ipython().system(
+    "python gui_app.py "
+    "--dataset-root '/content/drive/MyDrive/datasets/DataSet 2' "
+    "--share"
+)
+```
+
+The GUI has exactly:
+
+- Input: image
+- Input: candidate answer
+- Output: VLM answer
+- Output: SAC VECTOR BOTH
+
+For filenames such as `1.png` or `1_1.png`, the question is loaded from
+`questions/1.txt`. The concept is extracted from that translated question.
+
 ## Important limitations
 
 - Colab GPU availability is not guaranteed, especially on the free tier.

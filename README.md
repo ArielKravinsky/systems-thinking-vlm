@@ -10,6 +10,16 @@ This project provides a minimal pipeline to:
 
 For repeated Qwen runs in Google Colab with model files and results persisted in Google Drive, see [COLAB_SETUP.md](COLAB_SETUP.md).
 
+## Simple GUI
+
+The GUI accepts an image and a candidate answer, and returns the VLM answer plus
+the SAC VECTOR BOTH score. When the image name starts with `1_1` or `1`, the
+question is loaded from `questions/1.txt` in the selected dataset.
+
+```powershell
+python gui_app.py --dataset-root "C:\path\to\dataset" --share
+```
+
 ### 1. Create conda environment
 
 ```bash

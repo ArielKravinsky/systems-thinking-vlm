@@ -11,3 +11,4 @@ tqdm
 hf_xet
 qwen-vl-utils
 bitsandbytes
+gradio
