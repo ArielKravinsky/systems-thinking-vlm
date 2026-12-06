@@ -12,30 +12,10 @@ Key design choices:
     samples (~13x speedup vs. per-sample approach).
   - Resume support: --resume <prior_json> skips already-processed stems and
     pre-populates the VLM cache from the prior run, so only new samples are computed.
-  - Extra metrics beyond cosine similarity:
-      concept_sim_en            – cosine similarity between the SUBJECT answer and the bare
-                                  concept phrase (high = subject just echoed the concept word)
-    sim_above_concept_correct_scalar  – similarity_en minus concept_sim_en for
-                        answer groups 1-2 ("correct" image options)
-    sim_above_concept_total_scalar    – similarity_en minus concept_sim_en for
-                        all answer groups (1-4)
-                                  independent cosine projections (approximate baseline adjustment)
-    sim_above_concept_correct_vec     – cos(subj − proj_concept(subj), vlm) for
-                        answer groups 1-2 only
-    sim_above_concept_total_vec       – cos(subj − proj_concept(subj), vlm) for
-                        all answer groups (1-4)
-                        projects the concept
-                                  direction out of the subject embedding before measuring
-                                  alignment with the VLM description; geometrically distinct
-                                  from the scalar version and NOT equivalent to it
-    sim_above_concept_correct_vec_both – cos(subj_perp_concept, vlm_perp_concept)
-                        for answer groups 1-2 only
-    sim_above_concept_total_vec_both   – cos(subj_perp_concept, vlm_perp_concept)
-                        for all answer groups (1-4)
-                        removes concept
-                                  direction from BOTH subject and VLM embeddings before
-                                  measuring alignment (stricter de-concepted grounding score)
-      subject_word_count – word count of Hebrew subject answer (low → likely vague)
+  - Scoring metric:
+      sac_vector_both – cos(subj_perp_concept, vlm_perp_concept)
+                        removes the concept direction from BOTH subject and VLM
+                        embeddings before measuring alignment
       vlm_cached         – True if this sample reused a cached VLM answer
 """
 
@@ -50,10 +30,9 @@ from pathlib import Path
 
 import torch
 from transformers import AutoTokenizer, AutoModelForSeq2SeqLM, BitsAndBytesConfig
-from sentence_transformers import SentenceTransformer, util
+from sentence_transformers import SentenceTransformer
 from PIL import Image
 from tqdm import tqdm
-from bert_score import BERTScorer
 
 from .utils_hebrew import normalize_hebrew
 from .dataset_loader import SystemsThinkingDataset
@@ -63,7 +42,6 @@ os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "max_split_size_mb:512"
 # ── model IDs ────────────────────────────────────────────────────────────────
 QWEN_MODEL  = "Qwen/Qwen2-VL-7B-Instruct"
 EMBED_MODEL = "sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
-LABSE_MODEL = "sentence-transformers/LaBSE"
 EN_HE_MODEL = "Helsinki-NLP/opus-mt-en-he"
 HE_EN_MODEL = "Helsinki-NLP/opus-mt-tc-big-he-en"
 
@@ -73,15 +51,8 @@ CSV_COLUMNS = [
     "full_prompt",
     "vlm_raw_answer_en", "used_fallback", "fallback_prompt", "vlm_cached",
     "vlm_answer_en", "vlm_answer_he",
-    "subject_answer_he", "subject_word_count",
-    "similarity", "similarity_percent", "comparison_method",
-    "subject_answer_en",
-    "similarity_labse_he", "similarity_labse_he_percent",
-    "similarity_en", "similarity_en_percent",
-    "concept_sim_en",
-    "sim_above_concept_correct_scalar", "sim_above_concept_correct_vec", "sim_above_concept_correct_vec_both",
-    "sim_above_concept_total_scalar", "sim_above_concept_total_vec", "sim_above_concept_total_vec_both",
-    "bertscore_precision", "bertscore_recall", "bertscore_f1",
+    "subject_answer_he", "subject_answer_en",
+    "sac_vector_both",
     "vlm_model", "embed_model", "he_en_model", "en_he_model", "device", "timestamp",
 ]
 
@@ -175,42 +146,6 @@ def _is_degenerate(text: str) -> bool:
     return False
 
 
-def compute_similarity(embed_model, a: str, b: str) -> float:
-    a = normalize_hebrew(a)
-    b = normalize_hebrew(b)
-    emb = embed_model.encode([a, b], convert_to_tensor=True)
-    return util.cos_sim(emb[0], emb[1]).item()
-
-
-def compute_sac_vec(embed_model, subj_en: str, vlm_en: str, concept: str) -> float:
-    """Vector-projection SAC: cos( subj − proj_{concept}(subj),  vlm ).
-
-    Unlike sim_above_concept_scalar = cos(subj,vlm) − cos(subj,concept), which
-    subtracts two independent scalar projections, this removes the concept
-    direction from the subject embedding *before* measuring alignment with
-    the VLM description.  The two metrics capture different geometry and are
-    NOT equivalent: infinitely many (subj, vlm, concept) triples share the same
-    scalar SAC while producing different sac_vec values.
-
-    Returns 0.0 when the subject embedding is entirely parallel to the concept
-    (i.e. the subject answer contains nothing beyond the concept label).
-    """
-    import torch.nn.functional as F
-    texts = [normalize_hebrew(subj_en), normalize_hebrew(vlm_en), normalize_hebrew(concept)]
-    embs = embed_model.encode(texts, convert_to_tensor=True)
-    e_subj    = F.normalize(embs[0], dim=0)
-    e_vlm     = F.normalize(embs[1], dim=0)
-    e_concept = F.normalize(embs[2], dim=0)
-    # Remove concept component from subject
-    proj   = torch.dot(e_subj, e_concept)
-    e_perp = e_subj - proj * e_concept
-    norm   = torch.norm(e_perp)
-    if norm < 1e-8:
-        return 0.0
-    e_perp = e_perp / norm
-    return round(torch.dot(e_perp, e_vlm).item(), 4)
-
-
 def compute_sac_vec_both(embed_model, subj_en: str, vlm_en: str, concept: str) -> float:
     """Bi-projected SAC: cos( subj_perp_concept, vlm_perp_concept ).
 
@@ -241,16 +176,6 @@ def compute_sac_vec_both(embed_model, subj_en: str, vlm_en: str, concept: str) -
     subj_perp = subj_perp / subj_norm
     vlm_perp  = vlm_perp  / vlm_norm
     return round(torch.dot(subj_perp, vlm_perp).item(), 4)
-
-
-def compute_bertscore(scorer, hyp: str, ref: str):
-    if not hyp.strip() or not ref.strip():
-        return 0.0, 0.0, 0.0
-    try:
-        P, R, F = scorer.score([hyp], [ref])
-        return round(P[0].item(), 4), round(R[0].item(), 4), round(F[0].item(), 4)
-    except Exception:
-        return 0.0, 0.0, 0.0
 
 
 # ── inference ────────────────────────────────────────────────────────────────
@@ -398,13 +323,8 @@ def process_dataset(dataset_root: Path, embed_name: str, device: str,
 
     vlm, processor           = load_vlm(device)
     embed_model              = load_embed(embed_name, device)
-    labse_model              = load_embed(LABSE_MODEL, device)
     he_en_tokenizer, he_en_m = load_translation_model(HE_EN_MODEL, device)
     en_he_tokenizer, en_he_m = load_translation_model(EN_HE_MODEL, device)
-
-    print("Loading BERTScorer ...")
-    bert_scorer = BERTScorer(lang="en", rescale_with_baseline=False, device=device)
-    print("[OK] BERTScorer loaded!\n")
 
     payload_meta = {
         "device": device, "vlm": QWEN_MODEL, "embed": embed_name,
@@ -487,28 +407,12 @@ def process_dataset(dataset_root: Path, embed_name: str, device: str,
                 vlm_cache[cache_key] = trace
 
             # ── translate subject answer to English ────────────────────────
-            subj_en            = translate_text(subj_he, he_en_tokenizer, he_en_m, device)
-            subject_word_count = len(subj_he.split())
-
-            # ── similarity metrics ─────────────────────────────────────────
-            scr        = compute_similarity(embed_model,  trace["vlm_answer_he"], subj_he)
-            scr_labse  = compute_similarity(labse_model,  trace["vlm_answer_he"], subj_he)
-            scr_en     = compute_similarity(embed_model,  trace["vlm_answer_en"], subj_en)
-
-            # concept baseline: how similar is the subject answer to the bare concept?
-            # High → subject answer just echoed the concept without visual content
-            concept_sim_en           = compute_similarity(embed_model, subj_en, concept)
-            sim_above_concept_total_scalar = round(scr_en - concept_sim_en, 4)
-            sim_above_concept_total_vec = compute_sac_vec(embed_model, subj_en, trace["vlm_answer_en"], concept)
-            sim_above_concept_total_vec_both = compute_sac_vec_both(embed_model, subj_en, trace["vlm_answer_en"], concept)
-
-            is_correct_answer_group = str(a_num) in {"1", "2"}
-            sim_above_concept_correct_scalar = sim_above_concept_total_scalar if is_correct_answer_group else None
-            sim_above_concept_correct_vec = sim_above_concept_total_vec if is_correct_answer_group else None
-            sim_above_concept_correct_vec_both = sim_above_concept_total_vec_both if is_correct_answer_group else None
-
-            bs_p, bs_r, bs_f1 = compute_bertscore(
-                bert_scorer, trace["vlm_answer_en"], subj_en
+            subj_en = translate_text(subj_he, he_en_tokenizer, he_en_m, device)
+            sac_vector_both = compute_sac_vec_both(
+                embed_model,
+                subj_en,
+                trace["vlm_answer_en"],
+                concept,
             )
 
             row = {
@@ -525,25 +429,8 @@ def process_dataset(dataset_root: Path, embed_name: str, device: str,
                 "vlm_answer_en": trace["vlm_answer_en"],
                 "vlm_answer_he": trace["vlm_answer_he"],
                 "subject_answer_he": subj_he,
-                "subject_word_count": subject_word_count,
-                "similarity": scr,
-                "similarity_percent": round(max(0.0, min(1.0, scr)) * 100, 2),
-                "comparison_method": "multilingual semantic embedding cosine similarity",
                 "subject_answer_en": subj_en,
-                "similarity_labse_he": scr_labse,
-                "similarity_labse_he_percent": round(max(0.0, min(1.0, scr_labse)) * 100, 2),
-                "similarity_en": scr_en,
-                "similarity_en_percent": round(max(0.0, min(1.0, scr_en)) * 100, 2),
-                "concept_sim_en": round(concept_sim_en, 4),
-                "sim_above_concept_correct_scalar": sim_above_concept_correct_scalar,
-                "sim_above_concept_correct_vec": sim_above_concept_correct_vec,
-                "sim_above_concept_correct_vec_both": sim_above_concept_correct_vec_both,
-                "sim_above_concept_total_scalar": sim_above_concept_total_scalar,
-                "sim_above_concept_total_vec": sim_above_concept_total_vec,
-                "sim_above_concept_total_vec_both": sim_above_concept_total_vec_both,
-                "bertscore_precision": bs_p,
-                "bertscore_recall": bs_r,
-                "bertscore_f1": bs_f1,
+                "sac_vector_both": sac_vector_both,
                 "vlm_model": QWEN_MODEL,
                 "embed_model": embed_name,
                 "he_en_model": HE_EN_MODEL,
@@ -557,9 +444,7 @@ def process_dataset(dataset_root: Path, embed_name: str, device: str,
 
             cache_marker = " [cached]" if cached else ""
             tqdm.write(
-                f"{stem}: sim_en={scr_en:.3f}  Δcorr_vec2={sim_above_concept_correct_vec_both if sim_above_concept_correct_vec_both is not None else float('nan'):+.3f}"
-                f"  Δtotal_vec2={sim_above_concept_total_vec_both:+.3f}"
-                f"  subj_words={subject_word_count}{cache_marker}"
+                f"{stem}: sac_vector_both={sac_vector_both:+.4f}{cache_marker}"
             )
 
             output_path.write_text(
